@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3D Ludo</title>
+<meta name="claude:search" content="A two-player 3D Ludo board game on one phone with two dice and four colours, two per player. Roll, move glossy pawns, capture and race home. Wooden table with shadows.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%}
+body{display:flex;flex-direction:column;background:#2a1a10;color:#fff;font:600 18px system-ui,sans-serif;text-align:center}
+#v{flex:1;min-height:0;touch-action:manipulation}
+canvas{display:block}
+p{margin:10px}
+button{font:inherit;margin:0 16px 14px;padding:16px;border:0;border-radius:14px;color:#211}
+button:disabled{opacity:.45}
+#pick button{margin:0 4px 10px;min-width:88px;background:#fff}
+#pick button.on{background:#ffe066;outline:3px solid #fff}
+</style>
+</head>
+<body>
+<p id="msg">Loading…</p><div id="v"></div><div id="pick"></div><button id="online" hidden>Play online with a link</button><button id="roll" hidden>Play again</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),v=$('v'),msg=$('msg'),btn=$('roll'),T=THREE;
+const R=new T.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;v.append(R.domElement);
+const S=new T.Scene(),cam=new T.PerspectiveCamera(38,1,1,100);
+S.add(new T.HemisphereLight(0xfff4e0,0x40281a,.7));
+const sun=new T.DirectionalLight(0xffffff,.75);sun.position.set(-7,16,6);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);
+Object.assign(sun.shadow.camera,{left:-12,right:12,top:12,bottom:-12});S.add(sun);
+const track=[];const run=(a,b,c,d)=>{const n=Math.max(Math.abs(c-a),Math.abs(d-b));for(let i=0;i<=n;i++)track.push([a+Math.sign(c-a)*i,b+Math.sign(d-b)*i])};
+run(1,6,5,6);run(6,5,6,0);run(7,0,8,0);run(8,1,8,5);run(9,6,14,6);run(14,7,14,8);run(13,8,9,8);run(8,9,8,14);run(7,14,6,14);run(6,13,6,9);run(5,8,0,8);run(0,7,0,6);
+const safe=[0,8,13,21,26,34,39,47];
+function tex(n,draw){const c=document.createElement('canvas');c.width=c.height=n;draw(c.getContext('2d'),n);const t=new T.CanvasTexture(c);t.anisotropy=8;return t}
+const board=tex(900,g=>{const q=(x,y,w,h,f)=>{g.fillStyle=f;g.fillRect(x*60,y*60,w*60,h*60);g.strokeStyle='#4a2f1c';g.lineWidth=2;g.strokeRect(x*60,y*60,w*60,h*60)};
+q(0,0,15,15,'#f3e3c3');[[0,0,'#c62828'],[9,0,'#2e7d32'],[9,9,'#f9b500'],[0,9,'#1565c0']].forEach(([x,y,f])=>{q(x,y,6,6,f);q(x+1,y+1,4,4,'#f8ecd2')});
+track.forEach(([x,y],i)=>q(x,y,1,1,i===0?'#c62828':i===26?'#f9b500':i===13?'#2e7d32':i===39?'#1565c0':safe.includes(i)?'#cbb58c':'#f8ecd2'));
+for(let i=1;i<6;i++){q(i,7,1,1,'#c62828');q(14-i,7,1,1,'#f9b500');q(7,i,1,1,'#2e7d32');q(7,14-i,1,1,'#1565c0')}
+q(6,6,3,3,'#8d6238');g.fillStyle='#fff';g.font='60px serif';g.textAlign='center';g.fillText('★',450,472)});
+const wood=tex(512,(g,n)=>{g.fillStyle='#6b4123';g.fillRect(0,0,n,n);for(let i=0;i<260;i++){g.strokeStyle=`rgba(${i%2?'30,14,4':'170,115,70'},.3)`;g.lineWidth=1+Math.random()*3;const y=Math.random()*n;g.beginPath();g.moveTo(0,y);g.bezierCurveTo(n/3,y+14,n*.6,y-14,n,y);g.stroke()}});
+function add(geo,mat,x=0,y=0,z=0){const m=new T.Mesh(geo,mat);m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;S.add(m);return m}
+const M=o=>new T.MeshStandardMaterial(o);
+add(new T.BoxGeometry(60,1,60),M({map:wood,roughness:.8}),0,-1.3);
+add(new T.BoxGeometry(16,.8,16),M({map:wood,roughness:.45}),0,-.4);
+add(new T.PlaneGeometry(15,15),M({map:board,roughness:.55}),0,.01).rotation.x=-Math.PI/2;
+const at=(x,y)=>new T.Vector3(x-7,0,y-7);
+const shape=[[0,0],[.36,0],[.38,.1],[.26,.18],[.13,.6],[.2,.68],[.1,.72]].map(p=>new T.Vector2(...p));
+const hex=[0xd32f2f,0x2e7d32,0xffb300,0x1565c0],yard=[[2,2],[11,2],[11,11],[2,11]];
+const P=[0,1,2,3].map(c=>[0,1,2,3].map(i=>{const mat=M({color:hex[c],roughness:.18,metalness:.25});
+const g=new T.Group();[[new T.LatheGeometry(shape,32),0],[new T.SphereGeometry(.23,32,20),.9]].forEach(([geo,y])=>{const m=new T.Mesh(geo,mat);m.position.y=y;m.castShadow=true;g.add(m)});
+const ring=new T.Mesh(new T.TorusGeometry(.46,.06,8,32),new T.MeshBasicMaterial({color:0xffffff}));ring.rotation.x=Math.PI/2;ring.position.y=.06;ring.visible=false;g.add(ring);S.add(g);return{g,ring,s:-1,c,i}}));
+function spot(t){const{c,i,s}=t;
+if(s<0)return at(yard[c][0]+(i%2)*2,yard[c][1]+(i>>1)*2);
+if(s>55){const p=at(...[[6,7],[7,6],[8,7],[7,8]][c]),o=(i-1.5)*.22;if(c%2)p.x+=o;else p.z+=o;return p}
+if(s>50){const k=s-50;return at(...[[k,7],[7,k],[14-k,7],[7,14-k]][c])}
+return at(...track[(c*13+s)%52])}
+function place(){const all=P.flat();all.forEach(t=>{const here=spot(t),same=all.filter(o=>o.s>=0&&o.s<56&&spot(o).distanceTo(here)<.1),k=same.indexOf(t);if(same.length>1&&k>=0)here.x+=(k/(same.length-1)-.5)*.6;t.g.position.copy(here)})}
+const faces=[1,6,2,5,3,4],pips={1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]};
+const faceMats=faces.map(n=>M({roughness:.25,map:tex(128,g=>{g.fillStyle='#fffaf0';g.fillRect(0,0,128,128);g.fillStyle=n===1?'#c62828':'#1b1b1b';pips[n].forEach(k=>{g.beginPath();g.arc(32+(k%3)*32,32+(k/3|0)*32,12,0,7);g.fill()})})}));
+const dice=[-.8,.8].map(x=>add(new T.BoxGeometry(1.1,1.1,1.1),faceMats,x,.55,0));
+const H=Math.PI/2,up={1:[0,0,H],2:[0,0,0],3:[-H,0,0],4:[H,0,0],5:[Math.PI,0,0],6:[0,0,-H]};
+let online=false,me=null,link=null,turn=0,left=[],sel=0,again=false,busy=false,done=false;
+const tween=(ms,f)=>new Promise(res=>{const s=performance.now();(function step(n){const k=Math.min(1,(n-s)/ms);f(Math.max(0,k));k<1?requestAnimationFrame(step):res()})(s)});
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const name=()=>turn?'Player 2 (green and blue)':'Player 1 (red and yellow)';
+const mine=()=>[...P[turn],...P[turn+2]];
+const can=(t,n)=>t.s<0?n===6:t.s+n<=56;
+const movable=n=>mine().filter(t=>can(t,n));
+const list=k=>k<2?movable(left[k]):left.length<2?[]:mine().filter(t=>t.s<0?left.includes(6):t.s+left[0]+left[1]<=56);
+function clear(){P.flat().forEach(x=>x.ring.visible=false);$('pick').textContent=''}
+function ready(text){clear();left=[];busy=false;btn.disabled=false;btn.style.background=turn?'#6fd37a':'#ff6b60';msg.textContent=text||name()+(me===turn?' (you)':'')+', tap the dice'}
+async function roll(n){busy=true;
+await Promise.all(dice.map((d,j)=>{const end=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),Math.random()*.8-.4).multiply(new T.Quaternion().setFromEuler(new T.Euler(...up[n[j]])));
+return tween(900,k=>{if(k<1){d.rotation.set(k*(14+j*3),k*9,k*(11-j*4));d.position.y=.55+Math.abs(Math.sin(k*Math.PI*2.5))*3*(1-k)}else{d.quaternion.copy(end);d.position.y=.55}})}));
+left=n;again=n[0]===6&&n[1]===6;offer(`Rolled ${n[0]} and ${n[1]}.`)};
+async function offer(text){clear();
+if(!left.some(n=>movable(n).length)){busy=true;if(left.length){msg.textContent=text+' No move.';await wait(1300)}if(!again)turn=1-turn;return ready(again?'Double six! '+name()+', roll again':'')}
+busy=false;sel=left.findIndex(n=>movable(n).length);msg.textContent=text+' Pick a move, then a glowing piece.';show()}
+function show(){clear();left.forEach((n,k)=>{const b=document.createElement('button');b.textContent='Move '+n;b.className=k===sel?'on':'';b.disabled=!movable(n).length;b.onclick=()=>{if(can2()){sel=k;show()}};$('pick').append(b)});
+if(left.length===2){const b=document.createElement('button');b.textContent='Both: '+(left[0]+left[1]);b.className=sel===2?'on':'';b.disabled=!list(2).length;b.onclick=()=>{if(can2()){sel=2;show()}};$('pick').append(b)}
+list(sel).forEach(t=>t.ring.visible=true);size()}
+async function move(t){if(busy)return;busy=true;const out=t.s<0,n=sel<2?left.splice(sel,1)[0]:left[0]+left[1];if(sel===2)left=[];clear();
+for(let k=out?(sel===2?n-5:1):n;k>0;k--){const a=t.g.position.clone();t.s++;const b=spot(t);await tween(170,f=>{t.g.position.lerpVectors(a,b,f);t.g.position.y=Math.sin(f*Math.PI)*.7})}
+let hit=false;if(t.s<=50){const cell=(t.c*13+t.s)%52;if(!safe.includes(cell)){const o=P.flat().find(o=>o.c%2!==turn&&o.s>=0&&o.s<=50&&(o.c*13+o.s)%52===cell);if(o){o.s=-1;t.s=56;hit=true}}}
+place();
+if(mine().every(x=>x.s===56)){done=true;busy=false;msg.textContent=name()+' wins!';btn.hidden=false;btn.disabled=false;return}
+offer(hit?'Captured!':'Moved.')}
+const ray=new T.Raycaster();
+R.domElement.onpointerdown=e=>{if(!can2())return;
+if(!left.length){if(dice.some(d=>near(d,e))){const n=dice.map(()=>1+Math.random()*6|0);send({k:'r',n});roll(n)}return}const b=R.domElement.getBoundingClientRect();
+let best,d=44;list(sel).forEach(t=>{const q=t.g.position.clone().add(new T.Vector3(0,.5,0)).project(cam),dist=Math.hypot((q.x+1)/2*b.width+b.left-e.clientX,(1-q.y)/2*b.height+b.top-e.clientY);if(dist<d){d=dist;best=t}});if(best){send({k:'m',c:best.c,i:best.i,sel});move(best)}};
+const can2=()=>!busy&&!done&&(!online||(link&&link.open&&me===turn));
+const near=(o,e)=>{const b=R.domElement.getBoundingClientRect(),q=o.position.clone().project(cam);return Math.hypot((q.x+1)/2*b.width+b.left-e.clientX,(1-q.y)/2*b.height+b.top-e.clientY)<50};
+function size(){const w=v.clientWidth,h=v.clientHeight;R.setSize(w,h);cam.aspect=w/h;const k=Math.max(1,.95/cam.aspect);cam.position.set(0,21*k,13*k);cam.lookAt(0,0,.3);cam.updateProjectionMatrix()}
+addEventListener('resize',size);new ResizeObserver(size).observe(v);size();place();ready();
+const online_btn=$('online'),room=new URLSearchParams(location.search).get('room');
+const send=d=>{if(link&&link.open)link.send(d)};
+function reset(){P.flat().forEach(t=>t.s=-1);turn=0;done=false;btn.hidden=true;place();ready()}
+btn.onclick=()=>{send({k:'x'});reset()};
+let chain=Promise.resolve();
+async function apply(d){while(busy)await wait(100);
+if(d.k==='r')roll(d.n);else if(d.k==='m'){sel=d.sel;move(P[d.c][d.i])}else if(d.k==='x')reset();
+else if(d.k==='s'){P.flat().forEach((t,j)=>t.s=d.p[j]);turn=d.turn;done=false;place();if(d.left.length){left=d.left;again=d.again;offer('Game synced.')}else ready()}}
+let peer,timer,hostId;
+const up_=()=>link&&link.open;
+function later(f,ms){clearTimeout(timer);timer=setTimeout(f,ms)}
+function wire(c){link=c;
+c.on('open',()=>{clearTimeout(timer);online_btn.hidden=true;if(me===0)send({k:'s',p:P.flat().map(t=>t.s),turn,left,again});ready('Connected! '+(me?'You are green and blue.':'You are red and yellow. Tap the dice.'))});
+c.on('data',d=>chain=chain.then(()=>apply(d)));
+c.on('close',()=>{if(c!==link)return;msg.textContent='Connection lost. Reconnecting…';if(me)later(dial,2000)})}
+function dial(){if(up_())return;if(peer.destroyed)return start();if(peer.disconnected){peer.reconnect();return}
+wire(peer.connect(hostId,{reliable:true}));later(()=>{msg.textContent='Still trying to reach your partner…';dial()},12000)}
+function start(){const p=peer=room?new Peer():new Peer(hostId);
+p.on('open',()=>{if(room)return dial();if(up_())return;
+const url=location.href.split(/[?#]/)[0]+'?room='+hostId;msg.textContent='Send the link, then come back here.';
+online_btn.disabled=false;online_btn.textContent='Share link';online_btn.onclick=()=>{if(navigator.share)navigator.share({url}).catch(()=>{});else navigator.clipboard.writeText(url).then(()=>online_btn.textContent='Link copied')}});
+p.on('connection',wire);
+p.on('disconnected',()=>setTimeout(()=>{if(!p.destroyed&&p.disconnected)p.reconnect()},1500));
+p.on('error',e=>{if(up_())return;
+if(room&&e.type==='peer-unavailable'){msg.textContent='Waiting for your partner to open their game…';later(dial,3000)}
+else{msg.textContent='Retrying… ('+e.type+')';later(()=>{p.destroy();start()},4000)}})}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&peer&&peer.disconnected&&!peer.destroyed)peer.reconnect()});
+function goOnline(){online=true;me=room?1:0;msg.textContent='Connecting…';online_btn.disabled=true;
+hostId=room;if(!hostId){try{hostId=localStorage.getItem('ludoRoom')}catch(e){}
+if(!hostId){hostId='ludo-'+Math.random().toString(36).slice(2,10);try{localStorage.setItem('ludoRoom',hostId)}catch(e){}}}
+start()}
+if(window.Peer&&location.protocol.startsWith('http')&&!/claude/.test(location.hostname)){online_btn.hidden=false;online_btn.onclick=goOnline;if(room)goOnline()}
+R.setAnimationLoop(()=>R.render(S,cam));
+</script>
+</body>
+</html>
